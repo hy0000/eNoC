@@ -19,23 +19,24 @@ class BaseLineTestEnv(dut: BaseLine) {
   val sizePerWorld = dut.io.s.head.config.bytePerWord
   val maxLen = ((4 KiB) / sizePerWorld).toInt - 1
 
-  val ddrConfig = AxiMemorySimConfig(
-    maxOutstandingReads = 100,
-    maxOutstandingWrites = 100,
-    interruptProbability = 100,
-    interruptMaxDelay = sizePerWorld / 16
+  val ddrConfig = DDRModelConfig(
+    maxOutstanding = 8 ,
+    readDelay = 27,
+    writeDelay = 10,
+    bandWidth = 256, // 32GB/s DDR
   )
 
   val mstAgt = dut.io.s.map(axi => AxiMasterAgent(axi, dut.clockDomain))
-  val ddr = dut.io.m.map(axi => MyMemorySim(axi, dut.clockDomain, ddrConfig))
+  val ddr = dut.io.m.map(axi => DDRModel(axi, dut.clockDomain, ddrConfig))
   ddr.foreach(_.start())
 
   def linkTest(): Unit = {
     val lenSeq = Seq(0, 1, maxLen)
     for(len <- lenSeq){
-      for(mst <- mstAgt){
-        for(map <- dut.cfg.ddrMapping){
+      for((mst, i) <- mstAgt.zipWithIndex){
+        for((map, j) <- dut.cfg.ddrMapping.zipWithIndex){
           mst.rawTest(map.base.toLong, (8 KiB).toInt, len)
+          println(s"len=[$len] mst[$i] to ddr[$j] linked")
         }
       }
     }
@@ -46,6 +47,7 @@ class BaseLineTestEnv(dut: BaseLine) {
     for(len <- lenSeq){
       for((mst, i) <- mstAgt.zipWithIndex){
         mst.interleaveRawTest(dut.cfg.ddrMapping, (8 KiB).toInt*i, (8 KiB).toInt, len)
+        println(s"len=[$len] mst[$i] to many tested")
       }
     }
   }

@@ -9,7 +9,7 @@ case class BaseLineConfig(){
   val nMst = 8
   val nDDR = 4
   val mstAxiConfig = Axi4Config(
-    addressWidth = 32, dataWidth = 512, idWidth = 8,
+    addressWidth = 32, dataWidth = 1024, idWidth = 8,
     useCache = false, useRegion = false, useProt = false
   )
   val ddrAxiConfig = mstAxiConfig.copy(idWidth = mstAxiConfig.idWidth + log2Up(nMst))
