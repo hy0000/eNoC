@@ -1,7 +1,7 @@
 package noc
 
 import org.scalatest.funsuite.AnyFunSuite
-class Axi4BaseLineTest extends AnyFunSuite {
+class BaseLineTest extends AnyFunSuite {
   val cfg = BaseLineConfig()
   val complied = Config.sim.compile(new Axi4BaseLine(cfg))
 
