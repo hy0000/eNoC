@@ -9,7 +9,8 @@ import scala.util.Random
 
 class FairArbTest extends AnyFunSuite {
   val roundRobinBaseLine = Config.sim.compile(new RoundRobinBaseLine)
-  val WAABaseLine = Config.sim.compile(new ClaArbBaseLine)
+  val claBaseLine = Config.sim.compile(new ClaArbBaseLine)
+  val claBaseLine2D = Config.sim.compile(new ClaArbBaseLine2D)
 
   test("round robin balance hot spot"){
     roundRobinBaseLine.doSim{dut =>
@@ -17,8 +18,14 @@ class FairArbTest extends AnyFunSuite {
     }
   }
 
-  test("waa balance hot spot"){
-    WAABaseLine.doSim{dut =>
+  test("cla balance hot spot"){
+    claBaseLine.doSim{ dut =>
+      FairArbEnv(dut).balanceHotSpotTest()
+    }
+  }
+
+  test("cla 2D balance hot spot"){
+    claBaseLine2D.doSim{ dut =>
       FairArbEnv(dut).balanceHotSpotTest()
     }
   }
@@ -29,8 +36,14 @@ class FairArbTest extends AnyFunSuite {
     }
   }
 
-  test("waa unbalance hot spot"){
-    WAABaseLine.doSim{dut =>
+  test("cla unbalance hot spot"){
+    claBaseLine.doSim{ dut =>
+      FairArbEnv(dut).unBalanceHotSpotTest()
+    }
+  }
+
+  test("cla 2D unbalance hot spot"){
+    claBaseLine2D.doSim{ dut =>
       FairArbEnv(dut).unBalanceHotSpotTest()
     }
   }
@@ -85,10 +98,10 @@ class FairArbEnv(dut: FairArbBaseLine){
 
   def unBalanceHotSpotTest(): Unit = {
     for(node <- 0 until dut.nNode){
-      if(node==4){
-        sendPkg(node, n = 5000, len = 1, weight = 10)
+      if(node==5){
+        sendPkg(node, n = 5000, len = 1, weight = 5)
       }else{
-        sendPkg(node, n = 1000, len = 1, weight = 2)
+        sendPkg(node, n = 1000, len = 1, weight = 1)
       }
     }
     waitDone()

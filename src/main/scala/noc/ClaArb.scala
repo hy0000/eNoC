@@ -9,6 +9,7 @@ case class ClaArbConfig(radix: Int, loadWidth: Int = 8){
 
 // channel load aware arbitrator
 class ClaArb(c: ClaArbConfig) extends Component {
+  setDefinitionName("cla_arb")
   val io = new Bundle {
     val inputs = Vec(slave(c.newPort()), c.radix)
     val output = master(c.newPort())
@@ -37,30 +38,28 @@ class ClaArb(c: ClaArbConfig) extends Component {
 
   val first = Reg(Vec(Bool(), c.radix))
   val loads_org = Vec(UInt(c.loadWidth bits), c.radix)
-  val load_acc = Reg(cloneOf(loads_org))
-  val loads = Reg(cloneOf(loads_org))
+  val loads_acc = Reg(cloneOf(loads_org))
+  val loads = cloneOf(loads_org)
 
   for(i <- 0 until c.radix){
-    when(first(i) & io.inputs(i).valid){
-      loads_org(i) := io.inputs(i).fragment
-    }otherwise{
-      loads_org(i) := load_acc(i)
-    }
-    //loads_org(i) := Mux(io.inputs(i).valid, io.inputs(i).fragment, U"0")
+    loads_org(i) := Mux(io.inputs(i).valid, io.inputs(i).fragment, U"0")
 
     first(i) init True
+    loads_acc(i) init 0
     when(last_fire){
       when(io.inputs(i).ready){
-        load_acc(i) := 0
+        loads_acc(i) := 0
         first(i) := True
-      }elsewhen (io.inputs(i).valid) {
-        load_acc(i) := load_acc(i) +| io.inputs(i).fragment
-        first(i) := False
+      }otherwise{
+        loads_acc(i) := loads_acc(i) +| loads_org(i)
+        first(i) := !io.inputs(i).valid
       }
     }
+
+    loads(i) := Mux(first(i), loads_org(i), loads_acc(i))
   }
-  val max_load = loads_org.reduceBalancedTree((a, b) => Mux(a>b, a, b))
-  val mask_load = Vec(loads_org.map(_ === max_load)).asBits
+  val max_load = loads.reduceBalancedTree((a, b) => Mux(a>b, a, b))
+  val mask_load = Vec(loads.map(_ === max_load)).asBits
   val mask_valid = inputs_valid & mask_load
   io.output.fragment := loads_org.reduceBalancedTree((a, b) => a +| b)
   mask_proposal := OHMasking.roundRobin(mask_valid, mask_locked.lsb ## mask_locked.takeHigh(mask_locked.getWidth-1))
@@ -68,7 +67,7 @@ class ClaArb(c: ClaArbConfig) extends Component {
 
 abstract class FairArbBaseLine extends Component {
   val nNode = 8
-  val c = ClaArbConfig(2, loadWidth = 7)
+  val c = ClaArbConfig(2, loadWidth = 6)
   val io = new Bundle {
     val inputs = Vec(slave(c.newPort()), nNode)
     val output = master(c.newPort())
@@ -87,5 +86,20 @@ class ClaArbBaseLine extends FairArbBaseLine {
 class RoundRobinBaseLine extends FairArbBaseLine {
   io.output << io.inputs.reduce{(a, b) =>
     StreamArbiterFactory().roundRobin.fragmentLock.on(Seq(a, b)).stage()
+  }
+}
+
+class ClaArbBaseLine2D extends FairArbBaseLine {
+  val xOut = io.inputs.grouped(nNode/4).map(g => g.reduce{ (a, b) =>
+    val waa = new ClaArb(c)
+    waa.io.inputs(0) << a
+    waa.io.inputs(1) << b
+    waa.io.output.stage()
+  })
+  io.output << xOut.reduce{ (a, b) =>
+    val waa = new ClaArb(c)
+    waa.io.inputs(0) << a
+    waa.io.inputs(1) << b
+    waa.io.output.stage()
   }
 }
