@@ -22,6 +22,7 @@ abstract class BaseLine(val cfg: BaseLineConfig) extends Component {
     val m  = Seq.fill(cfg.nDDR)(master(Axi4(cfg.ddrAxiConfig)))
   }
   noIoPrefix()
+  (io.s ++ io.m).foreach(Axi4SpecRenamer(_))
 }
 
 class Axi4BaseLine(cfg: BaseLineConfig) extends BaseLine(cfg) {
