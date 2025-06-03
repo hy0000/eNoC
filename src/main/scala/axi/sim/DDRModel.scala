@@ -1,12 +1,10 @@
-package noc
+package axi.sim
 
 import spinal.core._
 import spinal.core.sim._
 import spinal.lib._
 import spinal.lib.bus.amba4.axi._
 import spinal.lib.bus.amba4.axi.sim.SparseMemory
-import spinal.lib.sim.StreamMonitor
-import spinal.sim._
 
 import scala.collection.mutable
 import scala.util.Random
@@ -16,11 +14,8 @@ case class DDRModelConfig(maxOutstanding  : Int,
                           writeDelay: Int,
                           bandWidth: Int,
                           interruptProbability: Int = 1,
-                          interruptMaxDelay: Int = 200
+                          interruptMaxDelay: Int = 100
                          )
-
-case class DataBeat(data: BigInt, last: Boolean)
-case class Resp(id: Int, resp: Int)
 
 case class DDRModel(axi: Axi4, clockDomain: ClockDomain, config: DDRModelConfig){
   val memory = SparseMemory()
@@ -166,7 +161,7 @@ case class DDRModel(axi: Axi4, clockDomain: ClockDomain, config: DDRModelConfig)
     while (true){
       if(pendingCmd.nonEmpty){
         val job = pendingCmd.dequeue()
-        firstCmd = preWrite ^ job.write
+        //firstCmd = preWrite ^ job.write
         preWrite = job.write
         if(job.write){
           if(firstCmd){
@@ -187,6 +182,9 @@ case class DDRModel(axi: Axi4, clockDomain: ClockDomain, config: DDRModelConfig)
             clockDomain.waitSampling(bandWidthRatio)
           }
           writeResp += Resp(job.id.toInt, 0)
+          if(writeResp.length >= dataBufferDepth){
+            clockDomain.waitSamplingWhere(writeResp.length < dataBufferDepth)
+          }
         }else{
           if(firstCmd){
             clockDomain.waitSampling(config.readDelay)

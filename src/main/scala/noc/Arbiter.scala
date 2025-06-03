@@ -34,6 +34,25 @@ object Arbiter {
   def claArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = true)
 
   def maxLoadArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = false)
+
+  def maxLoadArbVc(inputs: Seq[Stream[Flit]], vcFifoDepth: Int): CStream[Flit] = {
+    val vc = inputs.size
+    val cs = CStream(inputs.head.payload, vc)
+    val loadWidth = inputs.head.head.load.getWidth
+    val u_arb = new MaxLoadArbVc(vc, loadWidth, vcFifoDepth)
+
+    for(i <- 0 until vc){
+      u_arb.io.inputs.valid(i) := inputs(i).valid
+      u_arb.io.inputs.load(i) := inputs(i).head.load
+      inputs(i).ready := u_arb.io.inputs.ready(i)
+    }
+
+    val mux_payload = MuxOH(u_arb.io.output.valid, inputs.map(_.payload))
+    cs.valid := u_arb.io.output.valid
+    cs.flit := mux_payload
+    u_arb.io.output.grant := cs.grant
+    cs
+  }
 }
 
 abstract class ArbIo(radix: Int, loadWidth: Int) extends Component {
@@ -81,6 +100,31 @@ class MaxLoadArb(radix: Int, loadWidth: Int = 8) extends ArbIo(radix, loadWidth)
   io.last_fire := last_fire
 }
 
+class MaxLoadArbVc(vc: Int, loadWidth: Int, vcFifoDepth: Int) extends Component {
+  val io = new Bundle {
+    val inputs = new Bundle {
+      val valid = in Bits(vc bits)
+      val load = in Vec(UInt(loadWidth bits), vc)
+      val ready = out Bits(vc bits)
+    }
+    val output = new Bundle {
+      val valid = out Bits(vc bits)
+      val grant = in Bits(vc bits)
+    }
+  }
+
+  val valid_load = (0 until vc).map(i => Mux(io.inputs.valid(i), io.inputs.load(i), U"0"))
+  val max_load = valid_load.reduceBalancedTree((a, b) => Mux(a>b, a, b))
+  val mask_load = Vec(valid_load.map(_ === max_load)).asBits
+  val mask_valid = io.inputs.valid & mask_load
+
+  val u_cs_mst = new CStreamMst(vcFifoDepth, vc)
+  u_cs_mst.io.valid := mask_valid
+  io.inputs.ready := u_cs_mst.io.ready
+  io.output.valid := u_cs_mst.io.cs.valid
+  u_cs_mst.io.cs.grant := io.output.grant
+}
+
 // channel load aware arbitrator
 class ClaArb(radix: Int, loadWidth: Int = 8) extends ArbIo(radix, loadWidth) {
   val u_max_load_arb = new MaxLoadArb(radix, loadWidth)
@@ -121,17 +165,73 @@ class ClaArb(radix: Int, loadWidth: Int = 8) extends ArbIo(radix, loadWidth) {
   io.chosen_oh := u_max_load_arb.io.chosen_oh
 }
 
+class ClaArb2(radix: Int, loadWidth: Int = 8) extends ArbIo(radix, loadWidth) {
+  val locked = RegInit(False)
+  val mask_proposal = Bits(radix bits)
+  val mask_locked = Reg(Bits(radix bits)) init 1
+  val mask_routed = Mux(locked, mask_locked, mask_proposal)
+  val last_fire = io.output.valid && io.output.ready && io.output.last
+
+  when(io.output.valid) {
+    mask_locked := mask_routed
+  }
+  locked setWhen io.output.valid
+  locked clearWhen last_fire
+
+  val rand_gen = Reg(Bits(loadWidth bits))
+  val rand_bit = rand_gen(1) ^ (rand_gen(2) ^ (rand_gen(3) ^ rand_gen(7)))
+  when(last_fire){
+    rand_gen := rand_gen.dropHigh(1) ## rand_bit
+  }
+
+  val load_org = cloneOf(io.inputs.load)
+  val min = load_org.reduceBalancedTree(_ & _).asBits
+  val max = load_org.reduceBalancedTree(_ | _).asBits
+  val max1 = max(loadWidth-2 downto 0) ## B"1"
+  val mask = min ^ max1
+  val sel_max = (mask & rand_gen)=/=0
+  val is_max = Bits(2 bits)
+
+  for(i <- 0 until radix) {
+    load_org(i) := io.inputs.valid(i).mux(io.inputs.load(i), U"0")
+    is_max(i) := load_org(i).asBits===max
+  }
+  when(io.inputs.valid.andR){
+    val sel_state = sel_max ## is_max
+    switch(sel_state){
+      is(B"000"){ mask_proposal := B"00" }
+      is(B"001"){ mask_proposal := B"10" }
+      is(B"010"){ mask_proposal := B"01" }
+      is(B"011"){ mask_proposal := B"10" }
+      is(B"100"){ mask_proposal := B"00" }
+      is(B"101"){ mask_proposal := B"01" }
+      is(B"110"){ mask_proposal := B"10" }
+      is(B"111"){ mask_proposal := B"01" }
+    }
+  }otherwise{
+    mask_proposal := io.inputs.valid
+  }
+
+  io.inputs.ready := mask_routed & B(io.output.ready, radix)
+  io.output.valid := (io.inputs.valid & mask_routed).orR
+  io.output.last := (io.inputs.last & mask_routed).orR
+  io.chosen_oh := mask_routed
+
+  io.output.load := Mux(!sel_max & io.inputs.valid.andR, max1, max).asUInt
+  io.last_fire := last_fire
+}
+
 abstract class FairArbBaseLine extends Component {
   val nNode = 8
   val radix = 2
-  val loadWidth = 6
+  val loadWidth = 8
   val io = new Bundle {
     val inputs = Vec(slave(Stream(Fragment(UInt(loadWidth bits)))), nNode)
     val output = master(Stream(Fragment(UInt(loadWidth bits))))
   }
 
   def connectFunc(a: Stream[Fragment[UInt]], b: Stream[Fragment[UInt]]): Stream[Fragment[UInt]] = {
-    val u_arb = new ClaArb(radix, loadWidth)
+    val u_arb = new ClaArb2(radix, loadWidth)
     u_arb.io.inputs.valid(0) := a.valid
     u_arb.io.inputs.load(0) := a.fragment
     u_arb.io.inputs.last(0) := a.last

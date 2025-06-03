@@ -1,9 +1,8 @@
 package noc
 
-import axi.sim.AxiMasterAgent
+import axi.sim._
 import spinal.core._
 import spinal.core.sim._
-import spinal.lib.bus.amba4.axi.sim._
 import spinal.sim.SimThread
 
 import scala.collection.mutable
@@ -88,7 +87,7 @@ class BaseLineTestEnv(dut: BaseLine) {
   def traffic(len: Int = 0, n: Int)(route: Int => Int): Unit = {
     val jobQueue = mutable.Queue[SimThread]()
     for((mst, i) <- mstAgt.zipWithIndex){
-      mst.cancelTrReturn()
+      mst.ignoreTrReturn()
       val job = fork {
         for(_ <- 0 until n){
           val ddrId = route(i)

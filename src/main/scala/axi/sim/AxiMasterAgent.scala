@@ -9,22 +9,27 @@ import spinal.lib.sim._
 import scala.collection.mutable
 
 case class DataBeat(data: BigInt, last: Boolean)
+case class Resp(id: Int, resp: Int)
 
-case class BPayload(resp: Int)
-case class RPayload(resp: Int, data: BigInt, last: Boolean)
+case class BPayload(resp: Int, completeTime: Long = 0)
+case class RPayload(resp: Int, data: BigInt, last: Boolean, completeTime: Long = 0)
 case class AxiTransaction(id: Int,
                           addr: Long,
                           len: Int,
                           size: Int,
                           data: Seq[BigInt] = Seq.empty,
-                          resp: Int = 0){
+                          resp: Int = 0,
+                          startTime: Long = 0,
+                          completeTime: Long = 0){
   def driveAx(ax: Axi4Ax): Unit = {
     ax.id #= id
     ax.addr #= addr
     ax.len #= len
     ax.size #= size
     ax.lock #= 0
-    ax.burst #= 1
+    if(ax.config.useBurst){
+      ax.burst #= 1
+    }
   }
 }
 
@@ -34,10 +39,15 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
   val allStrb = (BigInt(1)<<axi.config.bytePerWord) - 1
   val maxSize = log2Up(axi.config.bytePerWord)
   val readCmdQueue, writeCmdQueue = mutable.Queue[AxiTransaction]()
-  val writeDataQueue = mutable.Queue[DataBeat]()
+  val writeDataQueue, writeDateQueue0 = mutable.Queue[DataBeat]()
   val readRob = Seq.fill(idUpBound)(mutable.Queue[RPayload]())
   val writeRob : Array[Option[BPayload]] = Array.fill(idUpBound)(None)
   val readTrQueue0, readTrQueue, writeTrQueue0, writeTrQueue = mutable.Queue[AxiTransaction]()
+
+  var totalReadDelay, totalWriteDelay = 0L
+  var totalReadTr, totalWriteTr = 0
+  var awN, arN, rN, bN = 0L
+  var returnEn = true
 
   axi.r.ready #= true
   axi.b.ready #= true
@@ -47,9 +57,10 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
 
   val arDriver = StreamDriver(axi.ar, clockDomain){ ar =>
     if(readCmdQueue.nonEmpty && readIssueAllow){
-      val tr = readCmdQueue.dequeue()
-      readTrQueue0.enqueue(tr)
+      val tr = readCmdQueue.head
       tr.driveAx(ar)
+      arN += 1
+      readCmdQueue.dequeue()
       true
     }else{
       false
@@ -58,9 +69,10 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
 
   val awDriver = StreamDriver(axi.aw, clockDomain){ aw =>
     if(writeCmdQueue.nonEmpty && writeIssueAllow){
-      val tr = writeCmdQueue.dequeue()
-      writeTrQueue0.enqueue(tr)
+      val tr = writeCmdQueue.head
       tr.driveAx(aw)
+      awN += 1
+      writeCmdQueue.dequeue()
       true
     }else{
       false
@@ -83,15 +95,44 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
     d.transactionDelay = () =>0
   }
 
+  StreamMonitor(axi.ar, clockDomain){ar =>
+    val tr = AxiTransaction(
+      id   = ar.id.toInt,
+      addr = ar.addr.toLong,
+      len  = ar.len.toInt,
+      size = ar.size.toInt,
+      data = Seq.empty,
+      startTime = simTime()
+    )
+    readTrQueue0.enqueue(tr)
+  }
+
+  StreamMonitor(axi.aw, clockDomain){aw =>
+    val tr = AxiTransaction(
+      id   = aw.id.toInt,
+      addr = aw.addr.toLong,
+      len  = aw.len.toInt,
+      size = aw.size.toInt,
+      data = Seq.empty,
+      startTime = simTime()
+    )
+    writeTrQueue0.enqueue(tr)
+  }
+
+  StreamMonitor(axi.w, clockDomain){w =>
+    val d = DataBeat(w.data.toBigInt, w.last.toBoolean)
+    writeDateQueue0.enqueue(d)
+  }
+
   StreamMonitor(axi.r, clockDomain){r =>
     val id = r.id.toInt
-    val d = RPayload(r.resp.toInt, r.data.toBigInt, r.last.toBoolean)
+    val d = RPayload(r.resp.toInt, r.data.toBigInt, r.last.toBoolean, completeTime = simTime())
     readRob(id).enqueue(d)
   }
 
   StreamMonitor(axi.b, clockDomain){b =>
     val id = b.id.toInt
-    writeRob(id) = Some(BPayload(b.resp.toInt))
+    writeRob(id) = Some(BPayload(b.resp.toInt, completeTime = simTime()))
   }
 
   fork {
@@ -99,9 +140,16 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
       if(readTrQueue0.nonEmpty){
         val id = readTrQueue0.head.id
         if(readRob(id).nonEmpty && readRob(id).last.last){
+          val completeTime = readRob(id).last.completeTime
           val data = readRob(id).dequeueAll(_ => true).map(_.data)
-          val tr = readTrQueue0.dequeue().copy(data = data)
-          readTrQueue.enqueue(tr)
+          val tr = readTrQueue0.head.copy(data = data, completeTime = completeTime)
+          totalReadDelay += completeTime - tr.startTime
+          totalReadTr += 1
+          if(returnEn){
+            readTrQueue.enqueue(tr)
+          }
+          readTrQueue0.dequeue()
+          rN += 1
         }else{
           clockDomain.waitSampling()
         }
@@ -114,10 +162,19 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
   fork {
     while (true){
       if(writeTrQueue0.nonEmpty){
-        val id = writeTrQueue0.head.id
+        val awTr = writeTrQueue0.head
+        val id = awTr.id
         if(writeRob(id).nonEmpty){
-          val tr = writeTrQueue0.dequeue()
-          writeTrQueue.enqueue(tr)
+          val data = (0 to awTr.len).map(_ => writeDateQueue0.dequeue().data)
+          val tr = awTr.copy(data = data, completeTime = writeRob(id).get.completeTime)
+          if(returnEn){
+            writeTrQueue.enqueue(tr)
+          }
+          writeRob(id) = None
+          totalWriteDelay += tr.completeTime - tr.startTime
+          totalWriteTr += 1
+          writeTrQueue0.dequeue()
+          bN += 1
         }else{
           clockDomain.waitSampling()
         }
@@ -126,6 +183,7 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
       }
     }
   }
+
   def asyncRead(addr: Long, len: Int): Unit = {
     val tr = AxiTransaction(id = arIdIssue, addr = addr, len = len, size = maxSize)
     readCmdQueue.enqueue(tr)
@@ -143,36 +201,57 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
 
   def waitWriteIdle(): Unit = {
     clockDomain.waitSamplingWhere(writeCmdQueue.isEmpty)
-    clockDomain.waitSamplingWhere(writeDataQueue.isEmpty)
-    clockDomain.waitSamplingWhere(writeTrQueue0.isEmpty)
+    clockDomain.waitSamplingWhere(awN==bN)
   }
 
   def waitReadIdle(): Unit = {
     clockDomain.waitSamplingWhere(readCmdQueue.isEmpty)
-    clockDomain.waitSamplingWhere(readTrQueue0.isEmpty)
+    clockDomain.waitSamplingWhere(arN==rN)
   }
 
   def waitIdle(): Unit = {
     waitReadIdle()
     waitWriteIdle()
   }
-  def cancelTrReturn(): Unit = {
-    fork{
-      while (true){
-        if(readTrQueue.nonEmpty){
-          readTrQueue.dequeueAll(_ => true)
-        }
-        if(writeTrQueue.nonEmpty){
-          writeTrQueue.dequeueAll(_ => true)
-        }
-        clockDomain.waitSampling()
-      }
-    }
+
+  def ignoreTrReturn(): Unit = {
+    returnEn = false
   }
+
+  def assertTrEqual(a: AxiTransaction, b: AxiTransaction): Unit = {
+    assert(a.id  ==b.id  )
+    assert(a.addr==b.addr)
+    assert(a.len ==b.len )
+    assert(a.size==b.size)
+    assert(a.data==b.data)
+    assert(a.resp==b.resp)
+  }
+
+  def collectReadDelay: Long = {
+    val d = if(totalReadTr>0){
+      totalReadDelay / totalReadTr
+    }else{
+      0
+    }
+    totalReadDelay = 0
+    totalReadTr = 0
+    d
+  }
+
+  def collectWriteDelay: Long = {
+    val d = if(totalWriteTr>0){
+      totalWriteDelay / totalWriteTr
+    }else{
+      0
+    }
+    totalWriteDelay = 0
+    totalWriteTr = 0
+    d
+  }
+
   // read after write test
   def rawTest(addr: Long, totalSize: Int, len: Int): Unit = {
     require(isPow2(len+1) || len==0)
-    require(addr % 4096 == 0)
     val sizePerTrans = (len+1) * axi.config.bytePerWord
 
     for(offset <- 0 until totalSize by sizePerTrans){
@@ -189,13 +268,12 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
     for(_ <- 0 until totalSize by sizePerTrans){
       val wTr = writeTrQueue.dequeue()
       val rTr = readTrQueue.dequeue()
-      assert(rTr==wTr)
+      assertTrEqual(rTr, wTr)
     }
   }
 
   def interleaveRawTest(mapping: Seq[SizeMapping], offset: Int, sizePerMap: Int, len: Int): Unit = {
     require(isPow2(len+1) || len==0)
-    require(offset % 4096 == 0)
     val sizePerTrans = (len+1) * axi.config.bytePerWord
 
     for(offset1 <- 0 until sizePerMap by sizePerTrans){
@@ -219,7 +297,7 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
       for(_ <- mapping){
         val wTr = writeTrQueue.dequeue()
         val rTr = readTrQueue.dequeue()
-        assert(rTr==wTr)
+        assertTrEqual(rTr, wTr)
       }
     }
   }
