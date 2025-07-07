@@ -5,7 +5,7 @@ import spinal.lib._
 import spinal.lib.bus.amba4.axi.Axi4Config
 
 object Flit {
-  implicit def FlitPimped(that: Stream[Flit]) : FlitPimped = new FlitPimped(that)
+  //implicit def FlitPimped(that: Stream[Flit]) : FlitPimped = new FlitPimped(that)
 
   def nodeId() = UInt(4 bits)
 
@@ -13,10 +13,20 @@ object Flit {
 
   def interCoor() = Bits(8 bits)
 
-  def raw(bodyWidth: Int) = Bits(Flit(bodyWidth).getPackedWidth bits)
+  //def raw(bodyWidth: Int) = Bits(Flit(bodyWidth).getPackedWidth bits)
+
+  def pipe[T<:Data](s: Stream[T], n: Int): Stream[T] = {
+    val p = Seq.fill(n)(cloneOf(s))
+    for(i <- 1 until n){
+      p(i) << p(i-1).pipelined(StreamPipe.FULL)
+    }
+    p.head << s.pipelined(StreamPipe.FULL)
+    p.last
+  }
 }
 
 case class IntraCoor() extends Bundle {
+  val die = Bits(2 bits)
   val rid = Flit.interCoor()
 }
 
@@ -27,7 +37,6 @@ case class FlitHead() extends PackedBundle {
   val rid = Flit.interCoor()
   val load = Flit.loadField()
   val pkg = Bits(3 bits)
-  val last = Bool()
 
   def arrived: Bool = hop===0
 }
@@ -35,9 +44,10 @@ case class FlitHead() extends PackedBundle {
 case class Flit(bodyWidth: Int) extends PackedBundle {
   val head = FlitHead()
   val body = Bits(bodyWidth bits)
+  val last = Bool()
 }
 
-case class CStream[T <: Data](flitType :  HardType[T], vc: Int) extends Bundle with IMasterSlave {
+case class CStream[T <: Data](flitType: HardType[T], vc: Int) extends Bundle with IMasterSlave {
   val valid = Bits(vc bits)
   val flit = flitType()
   val grant = Bits(vc bits)
@@ -117,7 +127,7 @@ object CStream {
     cs
   }
 }
-
+/*
 class FlitPimped(pimped: Stream[Flit]) {
   def first: Bool = signalCache(pimped, "first")(RegNextWhen(pimped.head.last, pimped.fire, True).setCompositeName(pimped, "first", weak = true))
   def isFirst: Bool = pimped.valid && first
@@ -130,7 +140,7 @@ class FlitPimped(pimped: Stream[Flit]) {
       ret
     }
   }
-}
+}*/
 
 class CStreamMst(vcFifoDepth: Int, vc: Int) extends Component {
   val io = new Bundle {

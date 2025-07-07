@@ -7,13 +7,13 @@ import spinal.lib.sim._
 
 import scala.collection.mutable
 
-class LocalDemuxTest extends AnyFunSuite{
-  val compiledR0 = Config.sim.compile(LocalDeMux(3 downto 0))
-  val compiledR1 = Config.sim.compile(LocalDeMux(6 downto 4))
+class LocalEjectorTest extends AnyFunSuite{
+  val compiledR0 = Config.sim.compile(new LocalEjector(3 downto 0))
+  val compiledR1 = Config.sim.compile(new LocalEjector(6 downto 4))
 
   test("R0 to p test"){
     compiledR0.doSim(902488799){dut =>
-      val env = LocalDemuxEnv(dut)
+      val env = LocalEjectorEnv(dut)
       for(_ <- 0 until 100) {
         env.randomizeLocalRid(0, env.ridUpBound-1)
         env.randomizeRootRid()
@@ -27,7 +27,7 @@ class LocalDemuxTest extends AnyFunSuite{
 
   test("R0 to n test"){
     compiledR0.doSim{dut =>
-      val env = LocalDemuxEnv(dut)
+      val env = LocalEjectorEnv(dut)
       for(_ <- 0 until 100) {
         env.randomizeLocalRid(1, env.ridUpBound)
         env.randomizeRootRid()
@@ -41,7 +41,7 @@ class LocalDemuxTest extends AnyFunSuite{
 
   test("R0 to root test"){
     compiledR0.doSim {dut =>
-      val env = LocalDemuxEnv(dut)
+      val env = LocalEjectorEnv(dut)
       for(_ <- 0 until 100) {
         env.randomizeLocalRid(1, env.ridUpBound-1)
         if(simRandom.nextBoolean()){
@@ -58,7 +58,7 @@ class LocalDemuxTest extends AnyFunSuite{
   }
 }
 
-case class LocalDemuxEnv(dut: LocalDeMux){
+case class LocalEjectorEnv(dut: LocalEjector){
   var ridPrefix, localRidInDim, rootRidInDim = 0
 
   val ridUpBound = 1<<(dut.ridRange.high+1)

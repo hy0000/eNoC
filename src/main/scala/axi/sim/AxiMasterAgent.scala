@@ -1,5 +1,6 @@
 package axi.sim
 
+import axi.GenericMapping
 import spinal.core._
 import spinal.core.sim._
 import spinal.lib.bus.amba4.axi._
@@ -249,52 +250,58 @@ case class AxiMasterAgent(axi: Axi4, clockDomain: ClockDomain) {
     d
   }
 
-  // read after write test
-  def rawTest(addr: Long, totalSize: Int, len: Int): Unit = {
-    require(isPow2(len+1) || len==0)
-    val sizePerTrans = (len+1) * axi.config.bytePerWord
+  def rawTest(addr: Long, totalSize: BigInt, sizePerTran: BigInt): Unit = {
+    rawTest(addr, totalSize.toInt, sizePerTran.toInt)
+  }
 
-    for(offset <- 0 until totalSize by sizePerTrans){
+  // read after write test
+  def rawTest(addr: Long, totalSize: Int, sizePerTran: Int): Unit = {
+    val len = sizePerTran / axi.config.bytePerWord - 1
+
+    for(offset <- 0 until totalSize by sizePerTran){
       val data = (0 to len).map(i => BigInt(i*axi.config.bytePerWord + offset))
       asyncWrite(addr+offset, data)
     }
     waitWriteIdle()
 
-    for(offset <- 0 until totalSize by sizePerTrans){
+    for(offset <- 0 until totalSize by sizePerTran){
       asyncRead(addr+offset, len)
     }
     waitReadIdle()
 
-    for(_ <- 0 until totalSize by sizePerTrans){
+    for(_ <- 0 until totalSize by sizePerTran){
       val wTr = writeTrQueue.dequeue()
       val rTr = readTrQueue.dequeue()
       assertTrEqual(rTr, wTr)
     }
   }
 
-  def interleaveRawTest(mapping: Seq[SizeMapping], offset: Int, sizePerMap: Int, len: Int): Unit = {
-    require(isPow2(len+1) || len==0)
-    val sizePerTrans = (len+1) * axi.config.bytePerWord
+  def oneToManyTest(mappings: Seq[GenericMapping], size: BigInt, sizePerTran: BigInt): Unit = {
+    oneToManyTest(mappings, size.toInt, sizePerTran.toInt)
+  }
 
-    for(offset1 <- 0 until sizePerMap by sizePerTrans){
-      for(m <- mapping){
-        val addr = m.base.toLong + offset + offset1
-        val data = (0 to len).map(i => BigInt(i*axi.config.bytePerWord + addr))
+  def oneToManyTest(mappings: Seq[GenericMapping], size: Int, sizePerTran: Int): Unit = {
+    val len = sizePerTran / axi.config.bytePerWord - 1
+
+    for(offset <- 0 until size by sizePerTran){
+      for(m <- mappings){
+        val addr = m.base + offset
+        val data = (0 to len).map(i => i*axi.config.bytePerWord + BigInt(addr))
         asyncWrite(addr, data)
       }
     }
     waitWriteIdle()
 
-    for(offset1 <- 0 until sizePerMap by sizePerTrans){
-      for(m <- mapping){
-        val addr = m.base.toLong + offset + offset1
-        asyncRead(addr, len)
+    for(offset <- 0 until size by sizePerTran){
+      for(m <- mappings){
+        val addr = m.base + offset
+        asyncRead(addr.toLong, len)
       }
     }
     waitReadIdle()
 
-    for(_ <- 0 until sizePerMap by sizePerTrans){
-      for(_ <- mapping){
+    for(_ <- 0 until size by sizePerTran){
+      for(_ <- mappings){
         val wTr = writeTrQueue.dequeue()
         val rTr = readTrQueue.dequeue()
         assertTrEqual(rTr, wTr)

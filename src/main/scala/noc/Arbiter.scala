@@ -4,7 +4,7 @@ import spinal.core._
 import spinal.lib._
 
 object Arbiter {
-  private def arbGen(inputs: Seq[Stream[Flit]], isCla: Boolean): Stream[Flit] = {
+  private def arbGen(inputs: Seq[Stream[Flit]], isCla: Boolean): (Stream[Flit], Bits) = {
     val ret = cloneOf(inputs.head)
     val radix = inputs.size
     val loadWidth = inputs.head.head.load.getWidth
@@ -17,7 +17,7 @@ object Arbiter {
     for(i <- 0 until radix){
       u_arb.io.inputs.valid(i) := inputs(i).valid
       u_arb.io.inputs.load(i) := inputs(i).head.load
-      u_arb.io.inputs.last(i) := inputs(i).head.last
+      u_arb.io.inputs.last(i) := inputs(i).last
       inputs(i).ready := u_arb.io.inputs.ready(i)
     }
 
@@ -25,15 +25,17 @@ object Arbiter {
 
     ret.valid := u_arb.io.output.valid
     ret.head.load := u_arb.io.output.load
-    ret.head.last := u_arb.io.output.last
+    ret.last := u_arb.io.output.last
     ret.payload.assignUnassignedByName(mux_payload)
     u_arb.io.output.ready := ret.ready
-    ret
+    (ret, u_arb.io.chosen_oh)
   }
 
-  def claArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = true)
+  def claArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = true)._1
 
-  def maxLoadArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = false)
+  def maxLoadArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = false)._1
+
+  def maxLoadArbWithChosen(inputs: Seq[Stream[Flit]]): (Stream[Flit], Bits) = arbGen(inputs, isCla = false)
 
   def maxLoadArbVc(inputs: Seq[Stream[Flit]], vcFifoDepth: Int): CStream[Flit] = {
     val vc = inputs.size

@@ -1,114 +1,175 @@
 package demo
 
+import axi.GenericMapping
 import axi.sim._
+import demo.SingleDie._
 import noc._
 import org.scalatest.funsuite.AnyFunSuite
 import spinal.core._
 import spinal.core.sim._
-import spinal.lib.bus.misc.SizeMapping
 import spinal.sim._
 
 import scala.collection.mutable
 
-class SingleDie1024Test extends AnyFunSuite {
-  val complied = Config.sim.compile(new SingleDie1024)
+class SingleDieAxiFcTest extends AnyFunSuite {
+  val complied = Config.sim.compile(new SingleDieAxiFc)
 
-  test("1024 link test"){
+  test("link test"){
     complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.linkTest(env.ddrMapping++env.ocmMapping)
+      SingleDieEnv(dut).linkTest()
     }
   }
 
-  test("1024 one to many test"){
+  test("one to many test"){
     complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.oneToManyTest(env.ddrMapping++env.ocmMapping)
+      SingleDieEnv(dut).oneToManyTest()
     }
   }
 
-  test("1024 many to one test"){
+  test("ddr interleave access test"){
     complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.manyToOneTest(env.ddrMapping++env.ocmMapping)
+      SingleDieEnv(dut).interleaveTest(ddrInterleaveMapping)
     }
   }
 
-  test("1024 many to many test"){
+  test("ocm interleave access test"){
     complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.manyToManyTest(env.ddrMapping++env.ocmMapping)
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten, Seq(128 Byte))
     }
   }
 
-  test("1024 ddr interleave read"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      for(rp <- Seq(0, 2, 5, 8, 10)){
-        env.ddrInterleave(1, rp, 10000)
-      }
-    }
-  }
-}
-
-class SingleDie256Test extends AnyFunSuite {
-  val complied = Config.sim.compile(new SingleDie256)
-
-  test("256 link test"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.linkTest(env.ddrMapping)
+  test("mix interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten++ddrInterleaveMapping, Seq(128 Byte))
     }
   }
 
-  test("256 one to many test"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.oneToManyTest(env.ddrMapping)
-    }
-  }
-
-  test("256 many to one test"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.manyToOneTest(env.ddrMapping)
-    }
-  }
-
-  test("256 many to many test"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      env.manyToManyTest(env.ddrMapping)
-    }
-  }
-
-  test("256 ddr interleave"){
-    complied.doSim{dut =>
-      val env = SingleDieEnv(dut)
-      for(rp <- Seq(0, 2, 5, 8, 10)){
-        env.ddrInterleave(1, rp, 10000)
-      }
+  test("mix interleave in different ratio test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).mixInterleaveTest()
     }
   }
 }
 
-case class SingleDieEnv(dut: SingleDieAbs){
+class SingleDieAxiTest extends AnyFunSuite {
+  val complied = Config.sim.compile(new SingleDieAxi)
+
+  test("link test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).linkTest()
+    }
+  }
+
+  test("one to many test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).oneToManyTest()
+    }
+  }
+
+  test("ddr interleave access test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).interleaveTest(ddrInterleaveMapping)
+    }
+  }
+
+  test("ocm interleave access test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten)
+    }
+  }
+
+  test("mix interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten++ddrInterleaveMapping)
+    }
+  }
+}
+
+class SingleDie256V1Test extends AnyFunSuite {
+  val complied = Config.sim.compile(new SingleDie256V1)
+
+  test("link test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).linkTest()
+    }
+  }
+
+  test("one to many test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).oneToManyTest()
+    }
+  }
+
+  test("ddr interleave access test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).interleaveTest(ddrInterleaveMapping)
+    }
+  }
+
+  test("ocm interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten, Seq(128 Byte))
+    }
+  }
+
+  test("mix interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten++ddrInterleaveMapping, Seq(128 Byte))
+    }
+  }
+
+  test("mix interleave in different ratio test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).mixInterleaveTest()
+    }
+  }
+}
+
+class SingleDie256V2Test extends AnyFunSuite {
+  val complied = Config.sim.compile(new SingleDie256V2)
+
+  test("link test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).linkTest()
+    }
+  }
+
+  test("one to many test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).oneToManyTest()
+    }
+  }
+
+  test("ddr interleave access test"){
+    complied.doSim{dut =>
+      SingleDieEnv(dut).interleaveTest(ddrInterleaveMapping)
+    }
+  }
+
+  test("ocm interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten, Seq(128 Byte))
+    }
+  }
+
+  test("mix interleave access test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten++ddrInterleaveMapping, Seq(128 Byte))
+    }
+  }
+
+  test("mix interleave in different ratio test"){
+    complied.doSim { dut =>
+      SingleDieEnv(dut).mixInterleaveTest()
+    }
+  }
+}
+
+
+case class SingleDieEnv(dut: SingleDie){
   dut.clockDomain.forkStimulus(10)
   dut.ddrCd.forkStimulus(13)
-
-  val ddrMapping = Seq(
-    SizeMapping(0x000000000L, 4 KiB),
-    SizeMapping(0x000400000L, 4 KiB),
-    SizeMapping(0x000800000L, 4 KiB),
-    SizeMapping(0x000C00000L, 4 KiB)
-  )
-
-  val ocmMapping = Seq(
-    SizeMapping(0x100000000L, 4 KiB),
-    SizeMapping(0x100400000L, 4 KiB),
-    SizeMapping(0x100800000L, 4 KiB),
-    SizeMapping(0x100C00000L, 4 KiB)
-  )
+  dut.io.die #= 0
 
   val ddrConfig = DDRModelConfig(
     maxOutstanding = 32,
@@ -122,47 +183,48 @@ case class SingleDieEnv(dut: SingleDieAbs){
     maxOutstanding = 8 ,
     readDelay = 8,
     writeDelay = 2,
-    bandWidth = 1024, // 128GB/s DDR
+    bandWidth = 256, // 128GB/s DDR
     interruptProbability = 0
   )
 
+  val mstPorts = dut.io.vpe_i++dut.io.vpe_d++Seq(dut.io.spe, dut.io.pcie)
+
   val ddr = dut.io.ddr.map(axi => DDRModel(axi, dut.ddrCd, ddrConfig))
   val ocm = dut.io.ocm.map(axi => DDRModel(axi, dut.clockDomain, ocmConfig))
-  val core = dut.io.core.map(axi => AxiMasterAgent(axi, dut.clockDomain))
+  val mst = mstPorts.map(axi => AxiMasterAgent(axi, dut.clockDomain))
   ddr.foreach(_.start())
   ocm.foreach(_.start())
 
-  def linkTest(map: Seq[SizeMapping]): Unit = {
-    val lenSeq = Seq(0, 1)
-    for(len <- lenSeq){
-      for((mst, i) <- core.zipWithIndex){
-        for((m, j) <- map.zipWithIndex){
-          println(s"len=[$len] linking mst[$i] to 0x${m.base.toString(16)}")
-          mst.rawTest(m.base.toLong, (4 KiB).toInt, len)
+  val granuSeq = Seq(64 Byte, 128 Byte, 256 Byte, 512 Byte)
+
+  def linkTest(): Unit = {
+    for(granu <- granuSeq){
+      for((mst, i) <- mst.zipWithIndex){
+        for((m, _) <- interleaveMapping.zipWithIndex){
+          println(s"granu=${granu}B linking mst[$i] to 0x${m.base.toHexString}")
+          mst.rawTest(m.base, granu, granu)
         }
       }
     }
   }
 
-  def oneToManyTest(map: Seq[SizeMapping]): Unit = {
-    val lenSeq = Seq(0, 1)
-    for(len <- lenSeq){
-      for((mst, i) <- core.zipWithIndex){
-        println(s"len=[$len] core[$i] to many test")
-        mst.interleaveRawTest(map, 0, (256 Byte).toInt, len)
+  def oneToManyTest(): Unit = {
+    for(granu <- granuSeq){
+      for((mst, i) <- mst.zipWithIndex){
+        println(s"granu=${granu}B core[$i] to many test")
+        mst.oneToManyTest(interleaveMapping, granuSeq.last, granu)
       }
     }
   }
 
-  def manyToOneTest(map: Seq[SizeMapping]): Unit = {
-    val lenSeq = Seq(0, 1)
-    for(len <- lenSeq){
-      for(map <- map){
+  def manyToOneTest(): Unit = {
+    for(granu <- granuSeq){
+      for(m <- interleaveMapping){
         val jobQueue = mutable.Queue[SimThread]()
-        for((mst, i) <- core.zipWithIndex){
+        for((mst, i) <- mst.zipWithIndex){
           val job = fork {
-            val addr = map.base.toLong + (1 KiB).toInt*i
-            mst.rawTest(addr, (1 KiB).toInt, len)
+            val addr = m.base + (1 KiB).toInt*i
+            mst.rawTest(addr, (1 KiB).toInt, granu)
           }
           jobQueue.enqueue(job)
         }
@@ -171,46 +233,103 @@ case class SingleDieEnv(dut: SingleDieAbs){
     }
   }
 
-  def manyToManyTest(map: Seq[SizeMapping]): Unit = {
-    val lenSeq = Seq(0, 1)
-    for(len <- lenSeq){
-      val jobQueue = mutable.Queue[SimThread]()
-      for((mst, i) <- core.zipWithIndex){
-        val job = fork {
-          mst.interleaveRawTest(map, (1 KiB).toInt*i, (1 KiB).toInt, len)
+  def interleaveTest(targetMapping: Seq[GenericMapping], granus: Seq[BigInt] = granuSeq): Unit = {
+    val totalSize = 256 KiB
+    val vpeMst = mst.slice(16, 32)
+    val totalTimeQueue = mutable.Queue[Long]()
+    for(readRatio <- Seq(0, 2, 5, 8, 10)){
+      for(granu <- granus) {
+        val n = (totalSize / granu).toInt
+        println(s"\nread ratio $readRatio/10 granu ${granu}B")
+        val len =  granu.toInt / (256 / 8) - 1
+        val startTime = simTime()
+        val jobQueue = mutable.Queue[SimThread]()
+        for((mst, i) <- vpeMst.zipWithIndex){
+          mst.ignoreTrReturn()
+          val job = fork {
+            for(_ <- 0 until n){
+              val targetId = simRandom.nextInt(targetMapping.size)
+              val addr = targetMapping(targetId).base
+              val doRead = simRandom.nextInt(10) < readRatio
+              if(doRead){
+                mst.asyncRead(addr, len)
+              }else{
+                mst.asyncWrite(addr, Seq.fill(len+1)(i))
+              }
+            }
+            mst.waitIdle()
+          }
+          jobQueue.enqueue(job)
         }
-        jobQueue.enqueue(job)
+        jobQueue.foreach(_.join())
+        //for((m, i) <- vpeMst.zipWithIndex){
+        //  println(s"core[$i] read delay ${m.collectReadDelay/10} write delay ${m.collectWriteDelay/10}")
+        //}
+        val totalTime = (simTime() - startTime) / 10
+        println(s"total time $totalTime")
+        totalTimeQueue.enqueue(totalTime)
       }
-      jobQueue.foreach(_.join())
+      println(totalTimeQueue.dequeueAll(_ => true).mkString(" "))
     }
   }
 
-  def ddrInterleave(len: Int, readRatio: Int, n: Int): Unit = {
-    println(s"\nread ratio $readRatio/10")
-    val startTime = simTime()
-    val jobQueue = mutable.Queue[SimThread]()
-    for((mst, i) <- core.zipWithIndex){
-      mst.ignoreTrReturn()
-      val job = fork {
-        for(_ <- 0 until n){
-          val ddrId = simRandom.nextInt(4)
-          val addr = ddrMapping(ddrId).base.toInt
-          val doRead = simRandom.nextInt(10) < readRatio
-          if(doRead){
-            mst.asyncRead(addr, len)
-          }else{
-            mst.asyncWrite(addr, Seq.fill(len)(i))
+  def mixInterleaveTest(): Unit = {
+    val totalSize = 256 KiB
+    val vpeMst = mst.slice(16, 32)
+    val granu = 128
+    val n = (totalSize / granu).toInt
+    val totalTimeQueue = mutable.Queue[Long]()
+    val testRatio = Seq(
+      // local ocm : ddr : other ocm
+      Seq(4, 1, 0),
+      Seq(3, 1, 1),
+      Seq(2, 1, 2),
+      Seq(1, 1, 3),
+      Seq(2, 2, 0),
+      Seq(1, 2, 1)
+    )
+    for(tr <- testRatio){
+      val totalWeight = tr.sum
+      val trScan = tr.scan(0)((a, b) => a + b).tail
+      for(readRatio <- Seq(0, 2, 5, 8, 10)){
+        println(s"\nread ratio $readRatio/10 mem ratio ${tr.mkString(":")}")
+        val len =  granu / (256 / 8) - 1
+        val jobQueue = mutable.Queue[SimThread]()
+        val startTime = simTime()
+        for(group <- 0 until 4){
+          val localOcmMapping = ocmInterleaveMapping(group)
+          val otherOcmMapping = ocmInterleaveMapping.patch(group, Nil, 1).flatten
+          for(i <- 0 until 4){
+            val job = fork {
+              for(_ <- 0 until n){
+                val a = simRandom.nextInt(totalWeight)
+                val targetMapping = if(a < trScan(0)){ // access local ocm
+                  localOcmMapping
+                }else if(a < trScan(1)){ // access ddr
+                  ddrInterleaveMapping
+                }else { // other ocm
+                  otherOcmMapping
+                }
+                val targetId = simRandom.nextInt(targetMapping.size)
+                val addr = targetMapping(targetId).base
+                val doRead = simRandom.nextInt(10) < readRatio
+                if(doRead){
+                  vpeMst(group*4+i).asyncRead(addr, len)
+                }else{
+                  vpeMst(group*4+i).asyncWrite(addr, Seq.fill(len+1)(i))
+                }
+              }
+              vpeMst(group*4+i).waitIdle()
+            }
+            jobQueue.enqueue(job)
           }
         }
-        mst.waitIdle()
+        jobQueue.foreach(_.join())
+        val totalTime = (simTime() - startTime) / 10
+        println(s"total time $totalTime")
+        totalTimeQueue.enqueue(totalTime)
       }
-      jobQueue.enqueue(job)
+      println(totalTimeQueue.dequeueAll(_ => true).mkString(" "))
     }
-    jobQueue.foreach(_.join())
-    for((mst, i) <- core.zipWithIndex){
-      println(s"core[$i] read delay ${mst.collectReadDelay/10} write delay ${mst.collectWriteDelay/10}")
-    }
-    val totalTime = (simTime() - startTime) / 10
-    println(s"total time $totalTime")
   }
 }

@@ -1,23 +1,34 @@
 package noc
 
+import axi._
 import spinal.core._
-import spinal.lib._
+import spinal.lib.{bus, _}
 import spinal.lib.bus.amba4.axi._
 import spinal.lib.bus.amba4.axilite._
 import spinal.lib.bus.amba3.apb._
+import spinal.lib.bus.misc.SizeMapping
 import spinal.lib.fsm._
 
+import java.lang
+import scala.Byte
 import scala.collection.mutable
+import scala.util.matching.Regex
 
 object Adapter {
+  val maxGranu = (512 Byte).toLong
+  val globalInterLeaveMapping = Seq.tabulate(4){ i =>
+    GenericMapping(maxGranu * i, maxGranu*3)
+  }
+  val localFifoDepth = 4
   val inNocIdWidth = 12
-  val inNocAddrWidth = 32
-  val mstAddrWidth = inNocAddrWidth + 8
+  val inNocAddrWidth = 40
+  val mstAddrWidth = inNocAddrWidth
+  val userWidth = 8
   val axiConfig1024 = Axi4Config(
     addressWidth = inNocAddrWidth, dataWidth = 1024, idWidth = inNocIdWidth,
     useCache = false, useRegion = false, useProt = false, useBurst = false
   )
-  val axiConfig32 = axiConfig1024.copy(dataWidth = 32, useStrb = false, useLock = false, useLen = false, useLast = false)
+  val axiConfig32 = axiConfig1024.copy(dataWidth = 32, addressWidth = 32)
   val axiConfig512 = axiConfig1024.copy(dataWidth = 512)
 
   val axiConfig1024M = getMstAxiConfig(axiConfig1024)
@@ -25,40 +36,122 @@ object Adapter {
   val axiConfig32M = getMstAxiConfig(axiConfig32)
   val axiConfig32S = getSlvAxiConfig(axiConfig32)
 
+  val axiConfig256 = Axi4Config(
+    addressWidth = inNocAddrWidth,
+    dataWidth = 256,
+    idWidth = inNocIdWidth,
+    awUserWidth = userWidth,
+    arUserWidth = userWidth
+  )
+
+  val axiConfig256S = getSlvAxiConfig(axiConfig256)
+  val axiConfig256M = getMstAxiConfig(axiConfig256)
+  val axiConfigVpe = axiConfig256S.copy(idWidth = axiConfig256S.idWidth-3)
+
+
+//  val ddrMapping = SizeMapping(0x0000000000L, 512 GiB)
+//  val ocmMapping = Seq.tabulate(4)(i => SizeMapping(0xE000000000L + i*0x200000L, 2 MiB))
+
+//  val granu = 256 Bytes
+//  val ddrInterleaveMapping = InterLeaveMapping.split(ddrMapping, granu, 4)
+//  val ocmInterleaveMapping = ocmMapping.map(m => InterLeaveMapping.split(m, granu, 4))
+//  val interLeaveMapping = ddrInterleaveMapping++ocmInterleaveMapping.flatten
+
+  val chBWidth = scala.math.max(
+    (new FlitAxi32).getPackedWidth,
+    (new FlitAxi).getPackedWidth
+  )
+
+  def chA(): Stream[Fragment[Bits]] = Stream(Fragment(Bits(256 bits)))
+
+  def chB(): Stream[Fragment[Bits]] = Stream(Fragment(Bits(chBWidth bits)))
+
   def getSlvAxiConfig(axi4Config: Axi4Config): Axi4Config = {
     axi4Config.copy(addressWidth = mstAddrWidth)
   }
 
   def getMstAxiConfig(axi4Config: Axi4Config): Axi4Config = {
-    val idExtendWidth = FlitHead().src.getBitsWidth + 1
+    val idExtendWidth = FlitHead().src.getBitsWidth
     axi4Config.copy(idWidth = axi4Config.idWidth + idExtendWidth)
   }
 
-  val wideWidth = (new NocAxiAWW1024).getBitsWidth
-  val narrowWidth = (new NocAxiAWW32).getBitsWidth
-
-  def axiIdExtend(src: IntraCoor, id: UInt, vc: Int): UInt = {
+  def axiIdExtend(src: IntraCoor, id: UInt): UInt = {
     assert(id.getWidth==inNocIdWidth)
-    (B(vc, 1 bits) ## src.asBits ## id.asBits).asUInt
+    (src.asBits ## id.asBits).asUInt
   }
 
-  def axiIdSplit(id: UInt): (UInt, IntraCoor, UInt) = {
+  def axiIdSplit(id: UInt): (IntraCoor, UInt) = {
     val src = IntraCoor()
-    src.assignFromBits(id(id.high-1 downto inNocIdWidth).asBits)
-    (id.msb.asUInt, src, id.takeLow(inNocIdWidth).asUInt)
+    src.assignFromBits(id(id.high downto inNocIdWidth).asBits)
+    (src, id.takeLow(inNocIdWidth).asUInt)
   }
 }
 
 object PkgEnum extends Enumeration {
-  val W_AWW512  = Value(0, "W_AWW0")
-  val W_AWW1024 = Value(1, "W_AWW1")
-  val W_R1024   = Value(2, "W_R")
-  val N_AR      = Value(3, "N_AR")
-  val N_B       = Value(4, "N_B")
-  val N_R32     = Value(5, "N_R32")
-  val N_AWW32   = Value(6, "N_AWW32")
+  val AWW = Value(0, "AWW")
+  val R   = Value(1, "R")
+  val AR  = Value(2, "AR")
+  val B   = Value(3, "B")
+  val AWW32 = Value(4, "AWW32")
+  val R32   = Value(5, "R32")
+  val AR32  = Value(6, "AR32")
+  val B32   = Value(7, "B32")
 }
 
+class RidGen extends Component {
+  val io = new Bundle {
+    val dest_coor = in(IntraCoor())
+    val die = in Bits(2 bits)
+    val rid = out(Flit.interCoor())
+  }
+
+  val d2d_n_rid, d2d_p_rid = Flit.interCoor()
+  //d2d_n_rid := Adapter.d2dN
+  //d2d_p_rid := Adapter.d2dP
+  val x_not_match = io.dest_coor.die(0)=/=io.die(0)
+  val y_not_match = io.dest_coor.die(1)=/=io.die(1)
+  val rev = io.die(0) ^ io.die(1)
+
+  io.rid := io.dest_coor.rid
+  val d2d_x_rid = rev.mux(d2d_n_rid, d2d_p_rid)
+  val d2d_y_rid = rev.mux(d2d_p_rid, d2d_n_rid)
+  when(x_not_match){
+    io.rid := d2d_x_rid
+  }elsewhen y_not_match {
+    io.rid := d2d_y_rid
+  }
+}
+
+case class Encoding(addrMap: GenericMapping, rid: Int)
+
+class AddrMapping(encodings: Seq[Encoding]) extends Component {
+  import Adapter._
+  val io = new Bundle {
+    val addr_i = in(UInt(mstAddrWidth bits))
+    val addr_o = out(UInt(inNocAddrWidth bits))
+    val dest = out(new IntraCoor)
+    val ch = out UInt(2 bits)
+  }
+  noIoPrefix()
+  io.addr_o := 0
+  io.dest.die := 0 // TODO
+  io.dest.rid := 0
+
+  for(i <- encodings.indices){
+    when(encodings(i).addrMap.hit(io.addr_i)){
+      io.dest.rid := encodings(i).rid
+      io.addr_o := (~U(encodings(i).addrMap.mask, mstAddrWidth bits) & io.addr_i).resized
+    }
+  }
+  io.ch := 0
+  for(i <- globalInterLeaveMapping.indices){
+    when(globalInterLeaveMapping(i).hit(io.addr_i)){
+      io.ch := i
+    }
+  }
+}
+
+/*
 class NocAxiAx extends PackedBundle {
   import Adapter._
   val id      = UInt(inNocIdWidth bits).packFrom(1024)
@@ -118,121 +211,8 @@ class NocAxiAWW32 extends PackedBundle {
   val strb = Bits(4 bits)
   val addr = UInt(32 bits)
 }
-
-case class WideUnpack() extends Component {
-  import Adapter._
-  import PkgEnum._
-  val axiConfigM0 = getSlvAxiConfig(axiConfig1024)
-  val axiConfigM1 = getSlvAxiConfig(axiConfig512)
-  val axiConfigS = getMstAxiConfig(axiConfig1024)
-  val io = new Bundle {
-    val lo = slave(Stream(Flit.raw(wideWidth)))
-    val m0_aw = master(Stream(Axi4Aw(axiConfigM0)))
-    val m0_w = master(Stream(Axi4W(axiConfigM0)))
-    val m1_aw = master(Stream(Axi4Aw(axiConfigM1)))
-    val m1_w = master(Stream(Axi4W(axiConfigM1)))
-    val s_r = master(Stream(Axi4R(axiConfigS)))
-  }
-
-  val flit = Flit(Adapter.wideWidth)
-  flit.unpack(io.lo.payload)
-  val first = RegNextWhen(flit.head.last, io.lo.fire, True)
-  val sel_oh = Seq(W_AWW1024, W_AWW512, W_R1024).map(flit.head.pkg===_.id)
-  val de = StreamDemuxOh(io.lo, sel_oh)
-
-  val aww512 = new NocAxiAWW512
-  aww512.unpack(flit.body)
-  val (for_m0_aw, for_m0_w) = StreamFork2(de(0))
-  io.m0_aw.arbitrationFrom(for_m0_aw.takeWhen(first))
-  io.m0_aw.id := axiIdExtend(flit.head.src, aww512.id, vc = 0)
-  io.m0_aw.payload.assignUnassignedByName(aww512)
-  io.m0_aw.payload.setPartialName("")
-
-  io.m0_w.arbitrationFrom(for_m0_w)
-  io.m0_w.payload.assignAllByName(aww512)
-  io.m0_w.strb.setAll()
-  io.m0_w.payload.setPartialName("")
-
-  val aww1024 = new NocAxiAWW1024
-  aww1024.unpack(flit.body)
-  val (for_m1_aw, for_m1_w) = StreamFork2(de(1))
-
-  io.m1_aw.arbitrationFrom(for_m1_aw.takeWhen(first))
-  io.m1_aw.id := axiIdExtend(flit.head.src, aww1024.id, vc = 0)
-  io.m1_aw.payload.assignUnassignedByName(aww1024)
-  io.m1_aw.payload.setPartialName("")
-
-  io.m1_w.arbitrationFrom(for_m1_w)
-  io.m1_w.payload.assignAllByName(aww1024)
-  io.m1_w.strb.setAll()
-  io.m1_w.payload.setPartialName("")
-
-  io.s_r.arbitrationFrom(de(1))
-  val r1024 = new NocAxiR1024
-  r1024.unpack(flit.body)
-  io.s_r.assignAllByName(r1024)
-  io.s_r.payload.setPartialName("")
-}
-
-case class NarrowVc0Unpack() extends Component {
-  import Adapter._
-  import PkgEnum._
-  val axiConfigM = getSlvAxiConfig(axiConfig1024)
-  val axiConfigS = getMstAxiConfig(axiConfig1024)
-  val io = new Bundle {
-    val lo = slave(Stream(Flit.raw(narrowWidth)))
-    val m_ar = master(Stream(Axi4Ar(axiConfigM)))
-    val s_b = master(Stream(Axi4B(axiConfigS)))
-  }
-
-  val flit = Flit(Adapter.narrowWidth)
-  flit.unpack(io.lo.payload)
-  val first = RegNextWhen(flit.head.last, io.lo.fire, True)
-  val sel_oh = Seq(N_AR, N_B).map(flit.head.pkg===_.id)
-  val de = StreamDemuxOh(io.lo, sel_oh)
-
-  val ar = new NocAxiAr
-  ar.unpack(flit.body)
-
-  io.m_ar.arbitrationFrom(de(0))
-  io.m_ar.id := axiIdExtend(flit.head.src, ar.id, vc = 0)
-  io.m_ar.assignUnassignedByName(ar)
-  io.m_ar.payload.setPartialName("")
-
-  io.s_b.arbitrationFrom(de(0))
-  io.s_b.id := axiIdExtend(flit.head.src, ar.id, vc = 0)
-  io.s_b.assignUnassignedByName(ar)
-  io.s_b.payload.setPartialName("")
-}
-
-case class NarrowVc1Unpack() extends Component {
-  import Adapter._
-  import PkgEnum._
-  val axiConfigM1 = getSlvAxiConfig(axiConfig1024)
-  val axiConfigS1 = getMstAxiConfig(axiConfig1024)
-  val axiConfigM2 = getSlvAxiConfig(axiConfig32)
-  val axiConfigS2 = getMstAxiConfig(axiConfig32)
-  val io = new Bundle {
-    val lo = slave(Stream(Flit.raw(narrowWidth)))
-    val m1_ar = master(Stream(Axi4Ar(axiConfigM1)))
-    val s1_b = master(Stream(Axi4B(axiConfigS1)))
-    val m2_ar = master(Stream(Axi4Ar(axiConfigM2)))
-    val m2_aw = master(Stream(Axi4Aw(axiConfigM2)))
-    val m2_w = master(Stream(Axi4W(axiConfigM2)))
-    val s2_b = master(Stream(Axi4B(axiConfigS2)))
-    val s2_r = master(Stream(Axi4R(axiConfigS2)))
-  }
-
-  val flit = Flit(Adapter.narrowWidth)
-  flit.unpack(io.lo.payload)
-  val first = RegNextWhen(flit.head.last, io.lo.fire, True)
-  val sel_oh = Seq(N_AR, N_B, N_R32, N_AWW32).map(flit.head.pkg===_.id)
-  val de = StreamDemuxOh(io.lo, sel_oh)
-
-  val ar = new NocAxiAr
-  ar.unpack(flit.body)
-}
-
+ */
+/*
 class Adapter(mAxi1024En: Boolean,
               sAxi1024En: Boolean,
               sAxi512En: Boolean,
@@ -278,7 +258,6 @@ class Adapter(mAxi1024En: Boolean,
 
 }
 
-
 class AdapterBase(wideWidth: Int, narrowWidth: Int) extends Component {
   import PkgEnum._
   val io = new Bundle {
@@ -314,34 +293,65 @@ class AdapterBase(wideWidth: Int, narrowWidth: Int) extends Component {
   }
 }
 
+case class NocLocal() extends Bundle with IMasterSlave {
+  import Adapter._
+  val wi = Stream(Flit(wideWidth))
+  val ni = CStream(Flit(narrowWidth), 2)
+  val wo = Stream(Flit(wideWidth))
+  val no = CStream(Flit(narrowWidth), 2)
+
+  override def asMaster(): Unit = {
+    master(wi)
+    master(ni)
+    slave(wo)
+    slave(no)
+  }
+
+  def setIdle(): Unit = {
+    wi.setIdle()
+    ni.setIdle()
+    wo.setBlocked()
+    no.setBlocked()
+  }
+
+  def setBlock(): Unit = {
+    wi.setBlocked()
+    ni.setBlocked()
+    wo.setIdle()
+    no.setIdle()
+  }
+}
+
 class AxiAdapter extends Component {
   import Adapter._
   import PkgEnum._
   val mAxiConfig = getMstAxiConfig(axiConfig1024)
   val sAxiConfig = getSlvAxiConfig(axiConfig1024)
   val io = new Bundle {
-    val wi = master(Stream(Flit(wideWidth)))
-    val ni = master(CStream(Flit(narrowWidth), 2))
-    val wo = slave(Stream(Flit(wideWidth)))
-    val no = slave(CStream(Flit(narrowWidth), 2))
+    val noc = master(NocLocal())
     val m = master(Axi4(mAxiConfig))
     val s = slave(Axi4(sAxiConfig))
     val coor = in(IntraCoor())
   }
-  val localFifoDepth = 4
+
   Axi4SpecRenamer(io.m)
   Axi4SpecRenamer(io.s)
 
-  val u_ar_mapping, u_aw_mapping = AddrMapping()
+  val encoding = Seq(
+    0x02, 0x03, 0x04, 0x06,
+    0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80,
+    0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x72
+  )
+  val u_ar_mapping, u_aw_mapping = new AddrMapping(ddrInterleaveMapping++ocmInterleaveMapping, encoding)
 
-  val no_vc = Vec(io.no.toStreams(localFifoDepth))
+  val no_vc = Vec(io.noc.no.toStreams(localFifoDepth))
   val ni_vc = cloneOf(no_vc)
 
   val wPkgSet = Seq(W_AWW1024, W_R1024)
   val nVc0pkgSet = Seq(N_B, N_AR)
 
   val wo_unpack = new Area {
-    val flit = io.wo
+    val flit = io.noc.wo
     val sel_oh = wPkgSet.map(flit.head.pkg===_.id)
     val first = RegNextWhen(flit.head.last, flit.fire, True)
     val de = StreamDemuxOh(flit, sel_oh)
@@ -473,94 +483,19 @@ class AxiAdapter extends Component {
   no_vc(1).setBlocked()
   ni_vc(1).setIdle()
 
+  val u_rid_gen = Seq.fill(2)(new RidGen)
+  u_rid_gen.foreach(_.io.die := io.coor.die)
+
   ni_vc(0) << StreamArbiterFactory().roundRobin.on(Seq(m_b_pack.noc, s_ar_pack.noc))
-  io.ni << CStream(ni_vc, localFifoDepth)
-  io.wi << StreamArbiterFactory().roundRobin.on(Seq(s_aww_pack.noc, m_r_pack.noc))
-}
+  u_rid_gen(0).io.dest_coor := ni_vc(0).head.dest
+  ni_vc(0).head.rid.removeDataAssignments()
+  ni_vc(0).head.rid := u_rid_gen(0).io.rid
 
-/*
-case class PathGen() extends Component {
-  val io = new Bundle {
-    val dest, coor = in(IntraCoor())
-    val d2d_path_x, d2d_path_y = in(IntraCoor())
-    val path = out(Flit.interCoor())
-    val en = in Bool()
-  }
-  noIoPrefix()
-  val x_not_match = Bool()//io.dest.x=/=io.coor.x
-  val y_not_match = Bool()//io.dest.y=/=io.coor.y
-
-  io.path := io.dest.rid
-  when(io.en){
-    when(x_not_match){
-      io.path := io.d2d_path_x
-    }elsewhen y_not_match {
-      io.path := io.d2d_path_y
-    }
-  }
-}
-*/
-
-
-class SspId(idWidth: Int) extends Component {
-  val io = new Bundle {
-    val query = slave(Flow(UInt(idWidth bits)))
-    val halt = out Bool()
-    val clear = slave(Flow(UInt(idWidth bits)))
-  }
-
-  val U_scb = Mem(Bool(), wordCount = 1<<idWidth)
-  val scb_r = U_scb.readSyncPort
-  val scb_w = U_scb.writePort
-  
-  val fsm = new StateMachine {
-    val init = makeInstantEntry()
-    val work = new State()
-    val cnt = Counter(idWidth bits)
-    
-    init.whenIsActive{
-      cnt.increment()
-      scb_r.cmd.valid.set()
-      scb_r.cmd.payload := cnt
-      io.halt.clear()
-      when(cnt.willOverflow){
-        goto(work)
-      }
-    }
-  }
-}
-
-
-case class AddrMapping() extends Component {
-  import Adapter._
-  val io = new Bundle {
-    val addr_i = in(UInt(mstAddrWidth bits))
-    val addr_o = out(UInt(inNocAddrWidth bits))
-    val dest = out(new IntraCoor)
-  }
-  noIoPrefix()
-  io.addr_o := (io.addr_i(31 downto 24) ## io.addr_i(21 downto 0)).asUInt.resized
-  io.dest.die := io.addr_i(mstAddrWidth-1 downto mstAddrWidth-2).asBits
-  io.dest.rid := 0
-  val addH = io.addr_i(mstAddrWidth-3 downto 32)
-  when(addH===0){
-    // ddr space 4KB granu
-    val ddrId = io.addr_i(23 downto 22).asBits
-    switch(ddrId){
-      is(B"00"){ io.dest.rid := 0x00}
-      is(B"01"){ io.dest.rid := 0x01}
-      is(B"10"){ io.dest.rid := 0x02}
-      is(B"11"){ io.dest.rid := 0x04}
-    }
-  }elsewhen(addH===1){
-    val ocmId = io.addr_i(23 downto 22).asBits
-    switch(ocmId){
-      is(B"00"){ io.dest.rid := 0x11}
-      is(B"01"){ io.dest.rid := 0x21}
-      is(B"10"){ io.dest.rid := 0x13}
-      is(B"11"){ io.dest.rid := 0x23}
-    }
-  }
+  io.noc.ni << CStream(ni_vc, localFifoDepth)
+  io.noc.wi << StreamArbiterFactory().roundRobin.on(Seq(s_aww_pack.noc, m_r_pack.noc))
+  u_rid_gen(1).io.dest_coor := io.noc.wi.head.dest
+  io.noc.wi.head.rid.removeDataAssignments()
+  io.noc.wi.head.rid := u_rid_gen(1).io.rid
 }
 
 case class AdapterNocIf() extends Bundle {
@@ -748,3 +683,4 @@ case class AdapterAi() extends Component {
   a.addLite(io.lite)
   a.build()
 }
+ */

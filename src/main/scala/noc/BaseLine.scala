@@ -25,6 +25,7 @@ abstract class BaseLine(val cfg: BaseLineConfig) extends Component {
   (io.s ++ io.m).foreach(Axi4SpecRenamer(_))
 }
 
+/*
 class Axi4BaseLine(cfg: BaseLineConfig) extends BaseLine(cfg) {
   val axiDemux = Seq.fill(cfg.nMst)(new Axi4Demux(cfg.mstAxiConfig, cfg.ddrMapping))
   val axiReadArb = Seq.fill(cfg.nDDR)(new Axi4ReadOnlyArbiter(cfg.ddrAxiConfig, cfg.nMst))
@@ -44,6 +45,7 @@ class Axi4BaseLine(cfg: BaseLineConfig) extends BaseLine(cfg) {
     }
   }
 }
+ */
 
 class FlooNocBaseLine(cfg: BaseLineConfig) extends BaseLine(cfg){
   val bb = new FlooNocBB(cfg)

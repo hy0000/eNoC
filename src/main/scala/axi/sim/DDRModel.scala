@@ -5,6 +5,7 @@ import spinal.core.sim._
 import spinal.lib._
 import spinal.lib.bus.amba4.axi._
 import spinal.lib.bus.amba4.axi.sim.SparseMemory
+import spinal.sim.SimThread
 
 import scala.collection.mutable
 import scala.util.Random
@@ -27,6 +28,8 @@ case class DDRModel(axi: Axi4, clockDomain: ClockDomain, config: DDRModelConfig)
   val bandWidthRatio = axi.config.dataWidth / config.bandWidth
   val maxBurstSize = log2Up(busWordWidth)
   val dataBufferDepth = config.maxOutstanding * 16 / bandWidthRatio
+
+  val threads = mutable.ArrayBuffer[SimThread]()
 
   def newAxiJob(ax : Axi4Ax, write: Boolean) : AxiJob = {
     AxiJob(
@@ -212,13 +215,24 @@ case class DDRModel(axi: Axi4, clockDomain: ClockDomain, config: DDRModelConfig)
   }
 
   def start(): Unit = {
-    fork { handleAr(axi.ar) }
-    fork { handleAw(axi.aw) }
-    fork { handleW(axi.w) }
-    fork { handleR(axi.r) }
-    fork { handleB(axi.b) }
-    fork { cmdCtrl() }
+    threads += fork { handleAr(axi.ar) }
+    threads += fork { handleAw(axi.aw) }
+    threads += fork { handleW(axi.w) }
+    threads += fork { handleR(axi.r) }
+    threads += fork { handleB(axi.b) }
+    threads += fork { cmdCtrl() }
     println(s"DDR start")
+  }
+
+  def stop(): Unit = {
+    threads.foreach(_.terminate())
+    axi.ar.ready #= false
+    axi.aw.ready #= false
+    axi.w.ready #= false
+    axi.r.valid #= false
+    axi.b.valid #= false
+    threads.clear()
+    println(s"DDR stop")
   }
 }
 
