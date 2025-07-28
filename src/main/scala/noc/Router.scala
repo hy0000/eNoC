@@ -76,5 +76,16 @@ case class Router(ridRange: Range, width: Int) extends Component {
   Ejector.connect(u_n_ejector, ni_flit, n2p, n2l)
   io.po << Router.packFlit(Arbiter.claArb(Seq(n2p, l2p)))
   io.no << Router.packFlit(Arbiter.claArb(Seq(p2n, l2n)))
-  io.lo << Router.packFlit(Arbiter.claArb(Seq(p2l, n2l)))
+  // ocm efficiency 84.5%
+  val p2l_q = p2l.queue(16)
+  val n2l_q = n2l.queue(16)
+  io.lo << Router.packFlit(Arbiter.claArb(Seq(p2l_q, n2l_q)))
+
+  // ocm efficiency 80.0%
+  //val p2l_q = p2l.queue(8)
+  //val n2l_q = n2l.queue(8)
+  //io.lo << Router.packFlit(Arbiter.claArb(Seq(p2l_q, n2l_q)))
+
+  // ocm efficiency 70.7%
+  // io.lo << Router.packFlit(Arbiter.claArb(Seq(p2l, n2l))).queue(16)
 }

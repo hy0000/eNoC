@@ -27,19 +27,8 @@ class SingleDie256V1 extends SingleDie {
     Encoding(ocmInterleaveMapping(3)(3), 0x6C)
   )
 
-  val u_vpe_block = Seq.fill(4)(new VpeBlockAxi)
-  for(i <- 0 until 4){
-    for(j <- 0 until 4){
-      u_vpe_block(i).io.i(j) << io.vpe_i(i*4+j)
-      u_vpe_block(i).io.d(j) << io.vpe_d(i*4+j)
-    }
-  }
-
-  val u_adapter_mst = Seq.fill(16+2)(AdapterMst(encoding)) // 16vpe pcie spe
-  val u_adapter_slv = Seq.fill(16+4)(new AdapterSlv) // 16ocm 4ddr
-
-  val mstOrder = u_vpe_block.flatMap(_.io.m) ++ Seq(io.pcie, io.spe)
-  val slvOrder = io.ocm ++ u_ddr_cc.map(_.io.input)
+  val u_adapter_mst = Seq.fill(16+2)(nocCd(AdapterMst(encoding))) // 16vpe pcie spe
+  val u_adapter_slv = Seq.fill(16+4)(nocCd(new AdapterSlv)) // 16ocm 4ddr
 
   u_adapter_mst.zip(mstOrder).foreach(z => z._1.io.s << z._2)
   u_adapter_slv.zip(slvOrder).foreach(z => z._1.io.m >> z._2)
@@ -56,7 +45,7 @@ class SingleDie256V1 extends SingleDie {
   // drive die
   (u_adapter_mst.map(_.io.coor.die)++u_adapter_slv.map(_.io.coor.die)).foreach(_ := io.die)
 
-  val u_topology = new Topology
+  val u_topology = nocCd(new Topology)
 
   for(mstId <- u_adapter_mst.indices){
     for(ch <- 0 until 4){

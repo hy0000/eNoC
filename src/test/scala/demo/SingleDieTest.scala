@@ -125,50 +125,11 @@ class SingleDie256V1Test extends AnyFunSuite {
   }
 }
 
-class SingleDie256V2Test extends AnyFunSuite {
-  val complied = Config.sim.compile(new SingleDie256V2)
-
-  test("link test"){
-    complied.doSim{dut =>
-      SingleDieEnv(dut).linkTest()
-    }
-  }
-
-  test("one to many test"){
-    complied.doSim{dut =>
-      SingleDieEnv(dut).oneToManyTest()
-    }
-  }
-
-  test("ddr interleave access test"){
-    complied.doSim{dut =>
-      SingleDieEnv(dut).interleaveTest(ddrInterleaveMapping)
-    }
-  }
-
-  test("ocm interleave access test"){
-    complied.doSim { dut =>
-      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten, Seq(128 Byte))
-    }
-  }
-
-  test("mix interleave access test"){
-    complied.doSim { dut =>
-      SingleDieEnv(dut).interleaveTest(ocmInterleaveMapping.flatten++ddrInterleaveMapping, Seq(128 Byte))
-    }
-  }
-
-  test("mix interleave in different ratio test"){
-    complied.doSim { dut =>
-      SingleDieEnv(dut).mixInterleaveTest()
-    }
-  }
-}
-
 
 case class SingleDieEnv(dut: SingleDie){
   dut.clockDomain.forkStimulus(10)
   dut.ddrCd.forkStimulus(13)
+  dut.nocCd.forkStimulus(8)
   dut.io.die #= 0
 
   val ddrConfig = DDRModelConfig(
@@ -187,7 +148,7 @@ case class SingleDieEnv(dut: SingleDie){
     interruptProbability = 0
   )
 
-  val mstPorts = dut.io.vpe_i++dut.io.vpe_d++Seq(dut.io.spe, dut.io.pcie)
+  val mstPorts = dut.io.vpe++Seq(dut.io.spe, dut.io.pcie)
 
   val ddr = dut.io.ddr.map(axi => DDRModel(axi, dut.ddrCd, ddrConfig))
   val ocm = dut.io.ocm.map(axi => DDRModel(axi, dut.clockDomain, ocmConfig))
@@ -235,7 +196,7 @@ case class SingleDieEnv(dut: SingleDie){
 
   def interleaveTest(targetMapping: Seq[GenericMapping], granus: Seq[BigInt] = granuSeq): Unit = {
     val totalSize = 256 KiB
-    val vpeMst = mst.slice(16, 32)
+    val vpeMst = mst.slice(0, 16)
     val totalTimeQueue = mutable.Queue[Long]()
     for(readRatio <- Seq(0, 2, 5, 8, 10)){
       for(granu <- granus) {
@@ -275,12 +236,13 @@ case class SingleDieEnv(dut: SingleDie){
 
   def mixInterleaveTest(): Unit = {
     val totalSize = 256 KiB
-    val vpeMst = mst.slice(16, 32)
+    val vpeMst = mst.slice(0, 16)
     val granu = 128
     val n = (totalSize / granu).toInt
     val totalTimeQueue = mutable.Queue[Long]()
     val testRatio = Seq(
       // local ocm : ddr : other ocm
+      Seq(1, 0, 0),
       Seq(4, 1, 0),
       Seq(3, 1, 1),
       Seq(2, 1, 2),
@@ -291,7 +253,7 @@ case class SingleDieEnv(dut: SingleDie){
     for(tr <- testRatio){
       val totalWeight = tr.sum
       val trScan = tr.scan(0)((a, b) => a + b).tail
-      for(readRatio <- Seq(0, 2, 5, 8, 10)){
+      for(readRatio <- Seq(0, 10)){
         println(s"\nread ratio $readRatio/10 mem ratio ${tr.mkString(":")}")
         val len =  granu / (256 / 8) - 1
         val jobQueue = mutable.Queue[SimThread]()

@@ -230,7 +230,7 @@ case class AwwPack(encodings: Seq[Encoding]) extends Component {
     val w_stage = (0 until 3).scanLeft(io.w)((a, _) => a.stage())
 
     val w_has_last = w_stage.map(w => w.valid & w.last).orR
-    val w_all_valid = w_stage.map(_.valid).orR
+    val w_all_valid = w_stage.map(_.valid).andR
     val w_cnt = Counter(2 bits)
     val ch_sel_lock = Reg(UInt(2 bits))
     val ch_sel = UInt(2 bits)
@@ -295,7 +295,7 @@ case class AwwPack(encodings: Seq[Encoding]) extends Component {
     }
   }
 
-  StreamDemux(fsm.noc, fsm.ch_sel, 4).zip(io.li).foreach(z => z._1 >> z._2)
+  StreamDemux(fsm.noc, fsm.ch_sel, 4).zip(io.li).foreach(z => z._1.queue(16) >> z._2)
 }
 
 case class ArPack(encodings: Seq[Encoding]) extends Component {
@@ -360,15 +360,19 @@ case class RPack() extends Component {
     val coor = in(IntraCoor())
   }
   io.r.payload.setPartialName("")
+  val r_stage = (0 until 3).scanLeft(io.r)((a, _) => a.stage())
+  val r_has_last = r_stage.map(r => r.valid & r.last).orR
+  val r_all_valid = r_stage.map(_.valid).andR
+  val r_buffer_ready = r_has_last | r_all_valid
 
   val fsm = new StateMachine {
     val HEAD = new State with EntryPoint
     val R = new State
-    val (dest, id) = axiIdSplit(io.r.id)
+    val (dest, id) = axiIdSplit(r_stage.last.id)
     val noc = cloneOf(io.li)
     noc.valid := False
     noc.payload.clearAll()
-    io.r.ready.clear()
+    r_stage.last.ready.clear()
     val flit = new FlitAxi256
     flit.id := id
     flit.head.dest := dest
@@ -376,11 +380,11 @@ case class RPack() extends Component {
     flit.head.rid  := dest.rid
     flit.head.load := 1
     flit.head.pkg  := PkgEnum.R.id
-    flit.assignUnassignedByName(io.r.payload)
+    flit.assignUnassignedByName(r_stage.last.payload)
     flit.assignUnassignedByName(flit.getZero)
 
     HEAD.whenIsActive{
-      noc.valid := io.r.valid
+      noc.valid := r_stage.last.valid & r_buffer_ready
       noc.last := False
       noc.fragment := flit.packed
       when(noc.fire){
@@ -389,10 +393,10 @@ case class RPack() extends Component {
     }
 
     R.whenIsActive{
-      noc.valid := io.r.valid
-      noc.last := io.r.last
-      noc.fragment := io.r.data
-      io.r.ready := noc.ready
+      noc.valid := r_stage.last.valid
+      noc.last := r_stage.last.last
+      noc.fragment := r_stage.last.data
+      r_stage.last.ready := noc.ready
       when(noc.lastFire){
         goto(HEAD)
       }
