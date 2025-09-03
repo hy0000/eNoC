@@ -1,12 +1,10 @@
 package noc
 
+import noc.Adapter._
 import spinal.core._
-import spinal.lib.bus.amba4.axi._
-import spinal.lib.bus.amba4.axilite._
 import spinal.lib._
+import spinal.lib.bus.amba4.axi._
 import spinal.lib.fsm._
-import Adapter._
-import axi.Axi4Interleave
 
 class FlitAxiBase extends PackedBundle {
   val head   = FlitHead()
@@ -15,14 +13,11 @@ class FlitAxiBase extends PackedBundle {
 }
 
 class FlitAxi extends FlitAxiBase {
-  val region = Bits(4 bits)
   val len    = UInt(8 bits)
   val size   = UInt(3 bits)
   val burst  = Bits(2 bits)
   val lock   = Bits(1 bits)
-  val cache  = Bits(4 bits)
   val qos    = Bits(4 bits)
-  val prot   = Bits(3 bits)
   val resp   = Bits(2 bits)
   val user   = Bits(userWidth bits)
 }

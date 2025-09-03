@@ -4,10 +4,10 @@ import spinal.core._
 import spinal.lib._
 
 object Arbiter {
-  private def arbGen(inputs: Seq[Stream[Flit]], isCla: Boolean): (Stream[Flit], Bits) = {
+  private def arbGen[T <:Bundle with FairArb](inputs: Seq[Stream[T]], isCla: Boolean): (Stream[T], Bits) = {
     val ret = cloneOf(inputs.head)
     val radix = inputs.size
-    val loadWidth = inputs.head.head.load.getWidth
+    val loadWidth = inputs.head.payload.getLoad.getWidth
     val u_arb = if(isCla){
       new ClaArb(radix, loadWidth)
     } else{
@@ -16,22 +16,21 @@ object Arbiter {
 
     for(i <- 0 until radix){
       u_arb.io.inputs.valid(i) := inputs(i).valid
-      u_arb.io.inputs.load(i) := inputs(i).head.load
-      u_arb.io.inputs.last(i) := inputs(i).last
+      u_arb.io.inputs.load(i) := inputs(i).payload.getLoad
+      u_arb.io.inputs.last(i) := inputs(i).payload.getLast
       inputs(i).ready := u_arb.io.inputs.ready(i)
     }
 
     val mux_payload = MuxOH(u_arb.io.chosen_oh, inputs.map(_.payload))
 
     ret.valid := u_arb.io.output.valid
-    ret.head.load := u_arb.io.output.load
-    ret.last := u_arb.io.output.last
+    ret.payload.setLoad(u_arb.io.output.load)
     ret.payload.assignUnassignedByName(mux_payload)
     u_arb.io.output.ready := ret.ready
     (ret, u_arb.io.chosen_oh)
   }
 
-  def claArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = true)._1
+  def claArb[T <:Bundle with FairArb](inputs: Seq[Stream[T]]): Stream[T] = arbGen(inputs, isCla = true)._1
 
   def maxLoadArb(inputs: Seq[Stream[Flit]]): Stream[Flit] = arbGen(inputs, isCla = false)._1
 

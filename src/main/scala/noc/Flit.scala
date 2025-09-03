@@ -11,7 +11,7 @@ object Flit {
 
   def loadField() = UInt(8 bits)
 
-  def interCoor() = Bits(8 bits)
+  def interCoor() = Bits(6 bits) // r1[5:4] r0[3:0]
 
   //def raw(bodyWidth: Int) = Bits(Flit(bodyWidth).getPackedWidth bits)
 
@@ -26,7 +26,7 @@ object Flit {
 }
 
 case class IntraCoor() extends Bundle {
-  val die = Bits(2 bits)
+  val die = Bits(15 bits)
   val rid = Flit.interCoor()
 }
 
@@ -41,10 +41,22 @@ case class FlitHead() extends PackedBundle {
   def arrived: Bool = hop===0
 }
 
-case class Flit(bodyWidth: Int) extends PackedBundle {
+trait FairArb {
+  def getLoad: UInt
+  def getLast: Bool
+  def setLoad(that: UInt): Unit
+}
+
+case class Flit(bodyWidth: Int) extends PackedBundle with FairArb {
   val head = FlitHead()
   val body = Bits(bodyWidth bits)
   val last = Bool()
+
+  override def getLoad: UInt = head.load
+
+  override def getLast: Bool = last
+
+  override def setLoad(that: UInt): Unit = head.load := that
 }
 
 case class CStream[T <: Data](flitType: HardType[T], vc: Int) extends Bundle with IMasterSlave {
